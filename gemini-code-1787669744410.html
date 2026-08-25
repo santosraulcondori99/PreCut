@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>QA/QC Precorte - Control Sensor & GNSS</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            mining: { 500: '#f59e0b', 600: '#d97706', 900: '#0f172a', 950: '#020617' }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    input, select, textarea { font-size: 16px !important; }
+    .touch-target { min-height: 48px; }
+  </style>
+</head>
+<body class="bg-slate-900 text-slate-100 min-h-screen flex flex-col font-sans select-none">
+
+  <!-- BARRA SUPERIOR -->
+  <header class="bg-slate-950 border-b border-slate-800 px-4 py-3 sticky top-0 z-30 flex items-center justify-between shadow-md">
+    <div class="flex items-center space-x-3">
+      <div class="bg-amber-500 text-slate-950 p-2 rounded-lg font-black text-lg flex items-center justify-center shadow-lg shadow-amber-500/20">
+        <i data-lucide="crosshair" class="w-6 h-6"></i>
+      </div>
+      <div>
+        <h1 class="text-base font-bold tracking-tight text-white leading-tight">PRECORTE <span class="text-amber-500 font-extrabold">QA/QC</span></h1>
+        <p class="text-xs text-slate-400 font-medium" id="headerLineInfo">Línea: <span class="text-slate-200">No definida</span></p>
+      </div>
+    </div>
+    <div class="flex items-center space-x-2">
+      <button onclick="toggleConfigModal()" class="p-2.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white touch-target">
+        <i data-lucide="settings" class="w-5 h-5"></i>
+      </button>
+      <button onclick="exportCSV()" class="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center space-x-1.5 shadow-lg shadow-emerald-900/30 touch-target">
+        <i data-lucide="download" class="w-4 h-4"></i>
+        <span>CSV</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- ALERTA DE PROTOCOLO HTTPS SI ABRE EN LOCAL -->
+  <div id="httpsWarning" class="hidden bg-rose-500/20 border-b border-rose-500/40 p-3 text-center text-xs text-rose-300">
+    ⚠️ <b>Atención:</b> Estás abriendo el archivo localmente (<code class="bg-black/40 px-1 py-0.5 rounded">file://</code>). Los navegadores bloquean el GPS y la Inclinación sin <b>HTTPS</b>. Súbelo a <b>Netlify</b> o <b>GitHub Pages</b> para activar sensores.
+  </div>
+
+  <!-- CONTENEDOR PRINCIPAL -->
+  <main class="flex-1 max-w-4xl w-full mx-auto p-3 sm:p-4 space-y-4 pb-24">
+
+    <!-- INCLINÓMETRO & BRÚJULA -->
+    <section class="bg-slate-950/80 border-2 border-amber-500/40 rounded-2xl p-4 shadow-xl">
+      <div class="flex items-center justify-between mb-3">
+        <div class="flex items-center space-x-2">
+          <div class="p-1.5 rounded-lg bg-amber-500/20 text-amber-400">
+            <i data-lucide="compass" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <h3 class="text-xs font-bold uppercase tracking-wider text-white">Sensor de Inclinación & Brújula</h3>
+            <p class="text-[10px] text-slate-400">Apoye el lateral del teléfono contra la sarta de perforación</p>
+          </div>
+        </div>
+        <button type="button" onclick="initSensors(true)" id="btnSensorInit" class="px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-black text-xs shadow-md active:scale-95 transition">
+          ACTIVAR SENSOR
+        </button>
+      </div>
+
+      <div class="grid grid-cols-2 gap-3 font-mono text-center">
+        <!-- DIP DISPLAY -->
+        <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-3">
+          <span class="text-[10px] text-slate-400 font-sans uppercase font-bold block mb-1">DIP EN VIVO</span>
+          <div class="text-4xl font-black text-amber-400" id="liveDipDisplay">--.-°</div>
+          <div class="text-[10px] text-slate-500 font-sans mt-1" id="liveDipDelta">Δ Diseño: --.-°</div>
+        </div>
+        <!-- AZ DISPLAY -->
+        <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-3">
+          <span class="text-[10px] text-slate-400 font-sans uppercase font-bold block mb-1">AZIMUT BRÚJULA</span>
+          <div class="text-4xl font-black text-sky-400" id="liveAzDisplay">---°</div>
+          <div class="text-[10px] text-slate-500 font-sans mt-1">Norte Real/Mag</div>
+        </div>
+      </div>
+
+      <div class="mt-3">
+        <button type="button" onclick="freezeSensorValues()" class="w-full py-3.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs sm:text-sm rounded-xl flex items-center justify-center space-x-2 shadow-lg shadow-amber-500/20 active:scale-95 transition touch-target">
+          <i data-lucide="lock" class="w-4 h-4"></i>
+          <span>FIJAR DIP Y AZIMUT MEDIDO</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- PANEL GNSS / GPS -->
+    <section class="bg-slate-800/80 border border-slate-700 rounded-xl p-3 shadow-sm">
+      <div class="flex items-center justify-between mb-2">
+        <div class="flex items-center space-x-2">
+          <span class="relative flex h-3 w-3">
+            <span id="gnssPulse" class="animate-ping absolute inline-flex h-full w-full rounded-full bg-slate-400 opacity-75"></span>
+            <span id="gnssDot" class="relative inline-flex rounded-full h-3 w-3 bg-slate-500"></span>
+          </span>
+          <span class="text-xs font-bold uppercase tracking-wider text-slate-300" id="gnssStatusText">GNSS Standby</span>
+        </div>
+        <span class="text-xs font-mono bg-slate-900/80 px-2 py-0.5 rounded border border-slate-700 text-slate-400" id="gnssAccuracy">Precisión: ±-- m</span>
+      </div>
+
+      <div class="grid grid-cols-3 gap-2 text-center font-mono">
+        <div class="bg-slate-900/90 p-2 rounded-lg border border-slate-800">
+          <span class="text-[10px] text-slate-500 uppercase block font-sans font-bold">Este (X)</span>
+          <span class="text-xs sm:text-sm font-bold text-amber-400" id="liveEast">---.---</span>
+        </div>
+        <div class="bg-slate-900/90 p-2 rounded-lg border border-slate-800">
+          <span class="text-[10px] text-slate-500 uppercase block font-sans font-bold">Norte (Y)</span>
+          <span class="text-xs sm:text-sm font-bold text-amber-400" id="liveNorth">---.---</span>
+        </div>
+        <div class="bg-slate-900/90 p-2 rounded-lg border border-slate-800">
+          <span class="text-[10px] text-slate-500 uppercase block font-sans font-bold">Cota (Z)</span>
+          <span class="text-xs sm:text-sm font-bold text-emerald-400" id="liveElev">---.---</span>
+        </div>
+      </div>
+
+      <div class="mt-2.5">
+        <button type="button" onclick="captureGNSS()" class="w-full py-2.5 bg-sky-600 hover:bg-sky-500 active:bg-sky-700 text-white text-xs font-bold rounded-lg flex items-center justify-center space-x-2 shadow transition touch-target">
+          <i data-lucide="navigation" class="w-4 h-4"></i>
+          <span>CAPTURAR COORDENADAS GNSS</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- FORMULARIO DE REGISTRO -->
+    <form id="holeForm" onsubmit="saveHole(event)" class="bg-slate-800/90 border border-slate-700 rounded-2xl p-4 shadow-xl space-y-4">
+      <div class="grid grid-cols-12 gap-3 items-center">
+        <div class="col-span-6 sm:col-span-4">
+          <label class="block text-xs font-bold text-amber-400 uppercase tracking-wider mb-1">ID Taladro *</label>
+          <input type="text" id="holeId" required class="w-full bg-slate-950 border border-amber-500/50 rounded-xl px-3 py-2.5 text-white font-mono font-bold text-lg focus:outline-none focus:ring-2 focus:ring-amber-500 touch-target" placeholder="PC-001" />
+        </div>
+
+        <div class="col-span-6 sm:col-span-4">
+          <label class="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-1">Condición Pozo</label>
+          <select id="holeStatus" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-white font-medium text-sm focus:outline-none touch-target">
+            <option value="Conforme">✅ Conforme</option>
+            <option value="Atorado">⚠️ Atorado</option>
+            <option value="Desmoronado">❌ Desmoronado</option>
+            <option value="Reperforar">🔄 Reperforar</option>
+            <option value="Tapado">🛑 Tapado</option>
+          </select>
+        </div>
+
+        <div class="col-span-12 sm:col-span-4">
+          <label class="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-1">Agua / Taco</label>
+          <select id="waterCondition" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-white font-medium text-sm focus:outline-none touch-target">
+            <option value="Seco">☀️ Seco</option>
+            <option value="Húmedo">💧 Húmedo</option>
+            <option value="Agua">🌊 Con Agua</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Coordenadas Collar -->
+      <div class="bg-slate-950/70 p-3 rounded-xl border border-slate-800 space-y-2">
+        <span class="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Coordenadas de Collar (m)</span>
+        <div class="grid grid-cols-3 gap-2 font-mono">
+          <div>
+            <label class="block text-[10px] text-slate-500">ESTE (X)</label>
+            <input type="number" step="0.001" id="holeEast" required class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-white text-xs sm:text-sm focus:outline-none" placeholder="0.000" />
+          </div>
+          <div>
+            <label class="block text-[10px] text-slate-500">NORTE (Y)</label>
+            <input type="number" step="0.001" id="holeNorth" required class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-white text-xs sm:text-sm focus:outline-none" placeholder="0.000" />
+          </div>
+          <div>
+            <label class="block text-[10px] text-slate-500">COTA (Z)</label>
+            <input type="number" step="0.001" id="holeElev" required class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-white text-xs sm:text-sm focus:outline-none" placeholder="0.000" />
+          </div>
+        </div>
+      </div>
+
+      <!-- Parámetros de Perforación -->
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+        <div class="bg-slate-900 p-2.5 rounded-xl border border-slate-800">
+          <label class="block text-[11px] font-bold text-slate-400 uppercase">Prof. Diseño (m)</label>
+          <input type="number" step="0.01" id="depthDesign" required class="w-full bg-transparent font-mono font-bold text-base text-slate-200 focus:outline-none" value="15.00" oninput="calcDelta()" />
+        </div>
+
+        <div class="bg-slate-900 p-2.5 rounded-xl border border-amber-500/40">
+          <label class="block text-[11px] font-bold text-amber-400 uppercase">Prof. Real (m) *</label>
+          <input type="number" step="0.01" id="depthReal" required class="w-full bg-transparent font-mono font-bold text-base text-amber-400 focus:outline-none" placeholder="15.20" oninput="calcDelta()" />
+        </div>
+
+        <div class="bg-slate-900 p-2.5 rounded-xl border border-slate-800">
+          <label class="block text-[11px] font-bold text-slate-400 uppercase">Azimut (°)</label>
+          <input type="number" step="0.1" id="holeAz" required class="w-full bg-transparent font-mono font-bold text-base text-slate-200 focus:outline-none" value="90.0" />
+        </div>
+
+        <div class="bg-slate-900 p-2.5 rounded-xl border border-amber-500/40">
+          <label class="block text-[11px] font-bold text-amber-400 uppercase">Dip (°) *</label>
+          <input type="number" step="0.1" id="holeDip" required class="w-full bg-transparent font-mono font-bold text-base text-amber-400 focus:outline-none" value="70.0" oninput="calcDelta()" />
+        </div>
+      </div>
+
+      <!-- Desviaciones -->
+      <div class="grid grid-cols-2 gap-2 bg-slate-950 p-2.5 rounded-xl border border-slate-800/80 font-mono text-xs">
+        <div class="flex justify-between items-center px-1">
+          <span class="text-slate-400">Δ Profundidad:</span>
+          <span id="deltaDepthBadge" class="font-bold text-slate-200">0.00 m</span>
+        </div>
+        <div class="flex justify-between items-center px-1 border-l border-slate-800 pl-2">
+          <span class="text-slate-400">Cota Fondo:</span>
+          <span id="bottomElevBadge" class="font-bold text-emerald-400">0.000 m</span>
+        </div>
+      </div>
+
+      <div>
+        <input type="text" id="holeObs" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm text-slate-200 placeholder-slate-500 focus:outline-none" placeholder="Observaciones (opcional)..." />
+      </div>
+
+      <button type="submit" id="btnSave" class="w-full py-4 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 text-slate-950 font-black text-base rounded-xl shadow-lg shadow-amber-500/20 active:scale-[0.99] transition touch-target flex items-center justify-center space-x-2">
+        <i data-lucide="plus-circle" class="w-6 h-6"></i>
+        <span>GUARDAR Y SIGUIENTE TALADRO</span>
+      </button>
+    </form>
+
+    <!-- LISTA DE TALADROS -->
+    <section class="bg-slate-800/90 border border-slate-700 rounded-2xl p-4 shadow-xl space-y-3">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center space-x-2">
+          <i data-lucide="list-checks" class="w-5 h-5 text-amber-500"></i>
+          <h2 class="text-sm font-bold text-white uppercase tracking-wider">Registros (<span id="holeCount">0</span>)</h2>
+        </div>
+        <button onclick="clearAllConfirm()" class="text-xs text-rose-400 font-semibold px-2 py-1 rounded bg-rose-500/10 border border-rose-500/20">
+          Limpiar
+        </button>
+      </div>
+
+      <div class="overflow-x-auto rounded-xl border border-slate-700/80">
+        <table class="w-full text-left text-xs whitespace-nowrap font-mono">
+          <thead class="bg-slate-950 text-slate-400 font-bold uppercase text-[10px] border-b border-slate-800">
+            <tr>
+              <th class="p-2.5">ID</th>
+              <th class="p-2.5">Este (X)</th>
+              <th class="p-2.5">Norte (Y)</th>
+              <th class="p-2.5">Cota (Z)</th>
+              <th class="p-2.5">P. Real</th>
+              <th class="p-2.5">Δ Prof</th>
+              <th class="p-2.5">Az / Dip</th>
+              <th class="p-2.5">Z Fondo</th>
+              <th class="p-2.5">Estado</th>
+              <th class="p-2.5 text-center">Acción</th>
+            </tr>
+          </thead>
+          <tbody id="holesTableBody" class="divide-y divide-slate-800/60"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODAL CONFIG -->
+  <div id="configModal" class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
+    <div class="bg-slate-900 border border-slate-700 w-full max-w-lg rounded-2xl shadow-2xl p-5 space-y-4 max-h-[90vh] overflow-y-auto text-xs">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+        <h3 class="font-bold text-white text-base text-amber-500">Configuración & Tolerancias</h3>
+        <button onclick="toggleConfigModal()" class="text-slate-400 p-1"><i data-lucide="x" class="w-6 h-6"></i></button>
+      </div>
+      <div>
+        <label class="block font-bold text-slate-300 mb-1">Proyecto / Línea</label>
+        <div class="grid grid-cols-2 gap-2">
+          <input type="text" id="cfgProject" class="bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white" value="Mina Norte" />
+          <input type="text" id="cfgLine" class="bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white" value="PC-SUR-01" />
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label class="block font-bold text-slate-300 mb-1">Banco</label>
+          <input type="text" id="cfgBench" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white" value="B-140" />
+        </div>
+        <div>
+          <label class="block font-bold text-slate-300 mb-1">Topógrafo</label>
+          <input type="text" id="cfgSurveyor" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2.5 text-white" value="Topografía" />
+        </div>
+      </div>
+      <div class="grid grid-cols-3 gap-2">
+        <div>
+          <label class="block text-slate-400 mb-1">Dip Diseño (°)</label>
+          <input type="number" step="0.5" id="cfgDesignDip" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white font-mono" value="70.0" />
+        </div>
+        <div>
+          <label class="block text-slate-400 mb-1">Tol. Prof (± m)</label>
+          <input type="number" step="0.05" id="cfgTolDepth" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white font-mono" value="0.30" />
+        </div>
+        <div>
+          <label class="block text-slate-400 mb-1">Tol. Dip (± °)</label>
+          <input type="number" step="0.5" id="cfgTolDip" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white font-mono" value="2.0" />
+        </div>
+      </div>
+      <button onclick="saveConfig()" class="w-full py-3 bg-amber-500 text-slate-950 font-bold rounded-xl">GUARDAR</button>
+    </div>
+  </div>
+
+  <script>
+    let holes = [];
+    let config = { project: 'Mina Norte', bench: 'B-140', line: 'PC-SUR-01', surveyor: 'Topografía', designDip: 70.0, tolDepth: 0.30, tolDip: 2.0, prefix: 'PC-' };
+    let liveGNSS = { east: null, north: null, elev: null };
+    let liveOrientation = { dip: 70.0, az: 90.0 };
+
+    window.addEventListener('DOMContentLoaded', () => {
+      lucide.createIcons();
+      if (location.protocol === 'file:') {
+        document.getElementById('httpsWarning').classList.remove('hidden');
+      }
+      loadFromStorage();
+      initLiveGNSSWatcher();
+      initSensors(false);
+      calcDelta();
+      renderHolesTable();
+    });
+
+    // --- SENSOR DE ORIENTACIÓN ROBUSTO (ANDROID / IOS) ---
+    function initSensors(userGesture = false) {
+      if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+        if (userGesture) {
+          DeviceOrientationEvent.requestPermission()
+            .then(state => {
+              if (state === 'granted') {
+                attachOrientationListeners();
+                document.getElementById('btnSensorInit').textContent = 'SENSOR ACTIVO';
+                document.getElementById('btnSensorInit').className = 'px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-black text-xs';
+              } else {
+                alert('Permiso de inclinómetro denegado en iOS.');
+              }
+            })
+            .catch(console.error);
+        }
+      } else {
+        attachOrientationListeners();
+      }
+    }
+
+    function attachOrientationListeners() {
+      // Android soporta deviceorientationabsolute para brújula real
+      if ('ondeviceorientationabsolute' in window) {
+        window.addEventListener('deviceorientationabsolute', processOrientation, true);
+      } else if ('ondeviceorientation' in window) {
+        window.addEventListener('deviceorientation', processOrientation, true);
+      }
+    }
+
+    function processOrientation(e) {
+      // beta = pitch (inclinación longitudinal), gamma = roll
+      let beta = e.beta;
+      let alpha = e.alpha; // Brújula 0-360
+
+      if (beta === null) return;
+
+      // Calcular Dip respecto a la horizontal (0 a 90°)
+      let dipAngle = Math.abs(beta);
+      if (dipAngle > 90) dipAngle = 180 - dipAngle;
+      liveOrientation.dip = Number(dipAngle.toFixed(1));
+
+      // Azimut / Heading
+      let az = 0;
+      if (e.webkitCompassHeading) {
+        az = e.webkitCompassHeading; // iOS Brújula exacta
+      } else if (alpha !== null) {
+        az = 360 - alpha; // Android estándar
+      }
+      if (az < 0) az += 360;
+      if (az >= 360) az -= 360;
+      liveOrientation.az = Number(az.toFixed(1));
+
+      // Actualizar display
+      document.getElementById('liveDipDisplay').textContent = `${liveOrientation.dip.toFixed(1)}°`;
+      document.getElementById('liveAzDisplay').textContent = `${liveOrientation.az.toFixed(0)}°`;
+
+      const deltaDip = liveOrientation.dip - config.designDip;
+      const dElem = document.getElementById('liveDipDelta');
+      dElem.textContent = `Δ Diseño: ${deltaDip >= 0 ? '+' : ''}${deltaDip.toFixed(1)}°`;
+      dElem.className = Math.abs(deltaDip) > config.tolDip ? 'text-[10px] text-rose-400 font-sans mt-1 font-bold' : 'text-[10px] text-emerald-400 font-sans mt-1 font-bold';
+      
+      document.getElementById('btnSensorInit').textContent = 'SENSOR ACTIVO';
+      document.getElementById('btnSensorInit').className = 'px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-black text-xs';
+    }
+
+    function freezeSensorValues() {
+      document.getElementById('holeDip').value = liveOrientation.dip.toFixed(1);
+      document.getElementById('holeAz').value = liveOrientation.az.toFixed(1);
+      calcDelta();
+    }
+
+    // --- POSICIONAMIENTO GNSS CON CONVERSIÓN UTM ---
+    function wgs84ToUTM(lat, lon) {
+      const a = 6378137.0, f = 1 / 298.257223563, k0 = 0.9996;
+      const zone = Math.floor((lon + 180) / 6) + 1;
+      const lon0 = ((zone - 1) * 6 - 180 + 3) * Math.PI / 180;
+      const latRad = lat * Math.PI / 180, lonRad = lon * Math.PI / 180;
+      const e = Math.sqrt(2 * f - f * f), ePrime2 = (e * e) / (1 - e * e);
+      const N = a / Math.sqrt(1 - e * e * Math.sin(latRad) * Math.sin(latRad));
+      const T = Math.tan(latRad) ** 2, C = ePrime2 * Math.cos(latRad) ** 2;
+      const A = Math.cos(latRad) * (lonRad - lon0);
+      const M = a * ((1 - e*e/4 - 3*e**4/64 - 5*e**6/256) * latRad - (3*e*e/8 + 3*e**4/32 + 45*e**6/1024) * Math.sin(2*latRad) + (15*e**4/256 + 45*e**6/1024) * Math.sin(4*latRad) - (35*e**6/3072) * Math.sin(6*latRad));
+
+      let easting = k0 * N * (A + (1 - T + C) * A**3 / 6 + (5 - 18 * T + T**2 + 72 * C - 58 * ePrime2) * A**5 / 120) + 500000.0;
+      let northing = k0 * (M + N * Math.tan(latRad) * (A**2 / 2 + (5 - T + 9 * C + 4 * C**2) * A**4 / 24 + (61 - 58 * T + T**2 + 600 * C - 330 * ePrime2) * A**6 / 720));
+      if (lat < 0) northing += 10000000.0;
+      return { easting: Number(easting.toFixed(3)), northing: Number(northing.toFixed(3)) };
+    }
+
+    function initLiveGNSSWatcher() {
+      if (!("geolocation" in navigator)) {
+        document.getElementById('gnssStatusText').textContent = 'GPS no disponible';
+        return;
+      }
+
+      navigator.geolocation.watchPosition(
+        (pos) => {
+          const lat = pos.coords.latitude;
+          const lon = pos.coords.longitude;
+          const alt = pos.coords.altitude || 0;
+          const acc = pos.coords.accuracy || 0;
+          const utm = wgs84ToUTM(lat, lon);
+
+          liveGNSS = { east: utm.easting, north: utm.northing, elev: Number(alt.toFixed(3)) };
+
+          document.getElementById('liveEast').textContent = utm.easting.toFixed(3);
+          document.getElementById('liveNorth').textContent = utm.northing.toFixed(3);
+          document.getElementById('liveElev').textContent = alt !== 0 ? alt.toFixed(3) : '---.---';
+          document.getElementById('gnssAccuracy').textContent = `Precisión: ±${acc.toFixed(1)} m`;
+
+          const pulse = document.getElementById('gnssPulse');
+          const dot = document.getElementById('gnssDot');
+          const statusText = document.getElementById('gnssStatusText');
+
+          statusText.textContent = acc <= 3 ? 'GNSS PRECISO' : 'GNSS ACTIVO';
+          statusText.className = acc <= 3 ? 'text-xs font-bold text-emerald-400 uppercase' : 'text-xs font-bold text-amber-400 uppercase';
+          dot.className = `relative inline-flex rounded-full h-3 w-3 ${acc <= 3 ? 'bg-emerald-500' : 'bg-amber-500'}`;
+          pulse.className = `animate-ping absolute inline-flex h-full w-full rounded-full ${acc <= 3 ? 'bg-emerald-400' : 'bg-amber-400'} opacity-75`;
+        },
+        (err) => {
+          document.getElementById('gnssStatusText').textContent = 'Esperando permisos GPS...';
+        },
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+      );
+    }
+
+    function captureGNSS() {
+      if (liveGNSS.east && liveGNSS.north) {
+        document.getElementById('holeEast').value = liveGNSS.east.toFixed(3);
+        document.getElementById('holeNorth').value = liveGNSS.north.toFixed(3);
+        if (liveGNSS.elev !== 0) document.getElementById('holeElev').value = liveGNSS.elev.toFixed(3);
+        calcDelta();
+      } else {
+        alert('Aún no se fijan coordenadas GPS. Permite la ubicación en el navegador.');
+      }
+    }
+
+    function calcDelta() {
+      const pDesign = parseFloat(document.getElementById('depthDesign').value) || 0;
+      const pReal = parseFloat(document.getElementById('depthReal').value) || 0;
+      const dip = parseFloat(document.getElementById('holeDip').value) || 90;
+      const zCollar = parseFloat(document.getElementById('holeElev').value) || 0;
+
+      const delta = pReal - pDesign;
+      const badge = document.getElementById('deltaDepthBadge');
+      if (pReal > 0) {
+        badge.textContent = `${delta >= 0 ? '+' : ''}${delta.toFixed(2)} m`;
+        badge.className = Math.abs(delta) > config.tolDepth ? 'font-bold text-rose-400' : 'font-bold text-emerald-400';
+      } else {
+        badge.textContent = '0.00 m';
+      }
+
+      const dipRad = (Math.abs(dip) * Math.PI) / 180.0;
+      document.getElementById('bottomElevBadge').textContent = `${(zCollar - (pReal * Math.sin(dipRad))).toFixed(3)} m`;
+    }
+
+    function saveHole(e) {
+      e.preventDefault();
+      const id = document.getElementById('holeId').value.trim();
+      const east = parseFloat(document.getElementById('holeEast').value) || 0;
+      const north = parseFloat(document.getElementById('holeNorth').value) || 0;
+      const elev = parseFloat(document.getElementById('holeElev').value) || 0;
+      const depthDesign = parseFloat(document.getElementById('depthDesign').value) || 0;
+      const depthReal = parseFloat(document.getElementById('depthReal').value) || 0;
+      const az = parseFloat(document.getElementById('holeAz').value) || 0;
+      const dip = parseFloat(document.getElementById('holeDip').value) || 0;
+      const status = document.getElementById('holeStatus').value;
+      const water = document.getElementById('waterCondition').value;
+      const obs = document.getElementById('holeObs').value.trim();
+
+      const deltaDepth = Number((depthReal - depthDesign).toFixed(2));
+      const dipRad = (Math.abs(dip) * Math.PI) / 180.0;
+      const bottomElev = Number((elev - (depthReal * Math.sin(dipRad))).toFixed(3));
+
+      const now = new Date();
+      const record = {
+        id, east, north, elev, depthDesign, depthReal, deltaDepth, az, dip, bottomElev, status, water, obs,
+        date: now.toISOString().split('T')[0], time: now.toTimeString().split(' ')[0]
+      };
+
+      const idx = holes.findIndex(h => h.id.toLowerCase() === id.toLowerCase());
+      if (idx >= 0) holes[idx] = record; else holes.push(record);
+
+      localStorage.setItem('precut_holes', JSON.stringify(holes));
+      renderHolesTable();
+
+      const match = id.match(/^([A-Za-z_-]*)(\d+)$/);
+      if (match) {
+        document.getElementById('holeId').value = match[1] + String(parseInt(match[2], 10) + 1).padStart(match[2].length, '0');
+      }
+      document.getElementById('depthReal').value = '';
+      document.getElementById('holeObs').value = '';
+      calcDelta();
+      document.getElementById('depthReal').focus();
+    }
+
+    function renderHolesTable() {
+      const tbody = document.getElementById('holesTableBody');
+      tbody.innerHTML = '';
+      document.getElementById('holeCount').textContent = holes.length;
+
+      holes.slice().reverse().forEach((hole, idx) => {
+        const origIdx = holes.length - 1 - idx;
+        const tr = document.createElement('tr');
+        tr.className = 'border-b border-slate-800';
+        tr.innerHTML = `
+          <td class="p-2.5 font-bold text-white">${hole.id}</td>
+          <td class="p-2.5 text-slate-300">${hole.east.toFixed(3)}</td>
+          <td class="p-2.5 text-slate-300">${hole.north.toFixed(3)}</td>
+          <td class="p-2.5 text-emerald-400 font-bold">${hole.elev.toFixed(3)}</td>
+          <td class="p-2.5 text-white font-bold">${hole.depthReal.toFixed(2)}</td>
+          <td class="p-2.5 font-bold ${Math.abs(hole.deltaDepth) > config.tolDepth ? 'text-rose-400' : 'text-emerald-400'}">${hole.deltaDepth >= 0 ? '+' : ''}${hole.deltaDepth.toFixed(2)}</td>
+          <td class="p-2.5 text-slate-300">${hole.az}° / ${hole.dip}°</td>
+          <td class="p-2.5 text-slate-400">${hole.bottomElev.toFixed(3)}</td>
+          <td class="p-2.5">${hole.status}</td>
+          <td class="p-2.5 text-center"><button onclick="deleteHole(${origIdx})" class="text-rose-400">✕</button></td>
+        `;
+        tbody.appendChild(tr);
+      });
+      lucide.createIcons();
+    }
+
+    function deleteHole(idx) {
+      holes.splice(idx, 1);
+      localStorage.setItem('precut_holes', JSON.stringify(holes));
+      renderHolesTable();
+    }
+
+    function clearAllConfirm() {
+      if (confirm('¿Borrar todos los registros?')) {
+        holes = [];
+        localStorage.setItem('precut_holes', JSON.stringify(holes));
+        renderHolesTable();
+      }
+    }
+
+    function exportCSV() {
+      if (holes.length === 0) return alert('No hay datos.');
+      const headers = ['ID', 'ESTE', 'NORTE', 'COTA', 'PROF_DIS', 'PROF_REAL', 'DELTA_P', 'AZ', 'DIP', 'Z_FONDO', 'ESTADO', 'AGUA', 'OBS', 'FECHA', 'HORA'];
+      const rows = holes.map(h => [h.id, h.east, h.north, h.elev, h.depthDesign, h.depthReal, h.deltaDepth, h.az, h.dip, h.bottomElev, h.status, h.water, `"${h.obs}"`, h.date, h.time]);
+      const blob = new Blob(['\uFEFF' + [headers.join(','), ...rows.map(r => r.join(','))].join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = `PRECORTE_${new Date().toISOString().slice(0,10)}.csv`;
+      link.click();
+    }
+
+    function toggleConfigModal() { document.getElementById('configModal').classList.toggle('hidden'); }
+    function loadFromStorage() {
+      try { holes = JSON.parse(localStorage.getItem('precut_holes')) || []; } catch(e) {}
+      document.getElementById('headerLineInfo').innerHTML = `Línea: <span class="text-amber-400 font-bold">${config.line}</span>`;
+      document.getElementById('holeId').value = holes.length ? config.prefix + (holes.length + 1) : 'PC-001';
+    }
+    function saveConfig() {
+      config.line = document.getElementById('cfgLine').value;
+      config.designDip = parseFloat(document.getElementById('cfgDesignDip').value) || 70.0;
+      loadFromStorage();
+      toggleConfigModal();
+    }
+  </script>
+</body>
+</html>
